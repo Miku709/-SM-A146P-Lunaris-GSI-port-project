@@ -47,6 +47,7 @@ jobs:
 
           echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
 
+
       - name: Extract framework resources
         run: |
           set -euo pipefail
@@ -58,21 +59,29 @@ jobs:
 
           ROOT="work/mnt"
 
-          FRAMEWORK_APK=$(find "$ROOT" -type f \
-            -name framework-res.apk -print -quit)
+          echo "Searching framework resources with root permissions..."
+
+          FRAMEWORK_APK=$(sudo find "$ROOT" -type f \
+            -name framework-res.apk -print -quit 2>/dev/null || true)
 
           if [ -z "$FRAMEWORK_APK" ]; then
-            echo "ERROR: framework-res.apk not found"
+            echo "ERROR: framework-res.apk was not found."
+            echo "Available framework directories:"
+            sudo find "$ROOT/system" -maxdepth 4 -type d \
+              -name framework -print 2>/dev/null || true
             exit 1
           fi
 
           echo "Found: $FRAMEWORK_APK"
 
-          cp "$FRAMEWORK_APK" \
+          sudo cp "$FRAMEWORK_APK" \
             output/framework-res/framework-res.apk
 
-          apktool d -f -s "$FRAMEWORK_APK" \
+          sudo apktool d -f -s \
+            output/framework-res/framework-res.apk \
             -o output/framework-res/decoded
+
+          sudo chown -R "$(id -u):$(id -g)" output/framework-res
 
           VALUES="output/framework-res/decoded/res/values"
 
@@ -83,13 +92,14 @@ jobs:
 
           mkdir -p output/framework-res/values
 
-          cp "$VALUES"/*.xml output/framework-res/values/ 2>/dev/null || true
+          cp "$VALUES"/*.xml output/framework-res/values/ \
+            2>/dev/null || true
 
           {
             echo "# Lunaris Framework Resource Report"
             echo
-            echo "Source: Lunaris 3.14 Official GApps"
-            echo "Target: Samsung SM-A146P / MT6833"
+            echo "- Release: Lunaris 3.14 Official GApps"
+            echo "- Target: Samsung SM-A146P / MT6833"
             echo
             echo "## Relevant display resources"
             grep -RniE \
@@ -98,6 +108,7 @@ jobs:
           } > output/FRAMEWORK-REPORT.md
 
           cat output/FRAMEWORK-REPORT.md
+
 
       - name: Upload extracted resources
         uses: actions/upload-artifact@v4
