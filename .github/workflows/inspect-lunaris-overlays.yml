@@ -61,13 +61,14 @@ jobs:
           echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
       
 
+
       - name: Extract target APKs and configuration
         shell: bash
         run: |
           set -euo pipefail
 
           RAW="$IMAGE"
-          mkdir -p work/apks work/permissions output/listings
+          mkdir -p work/apks work/config output/listings
 
           dump_file() {
             local src="$1"
@@ -90,42 +91,63 @@ jobs:
           dump_file "/system/product/overlay/framework-res__device__auto_generated_characteristics_rro.apk" \
             "work/apks/framework-res-device-rro.apk"
 
-          for D in Corner Double Hole Tall Waterfall NoCutout; do
-            P="/system/product/overlay/DisplayCutout${D}"
+          # Inspect all five cutout emulation directories.
+          for D in Corner Double Hole Tall Waterfall; do
+            P="/system/product/overlay/DisplayCutoutEmulation${D}"
 
             debugfs -R "ls -l $P" "$RAW" \
-              > "output/listings/DisplayCutout${D}.txt" 2>&1 || true
+              > "output/listings/DisplayCutoutEmulation${D}.txt" 2>&1 || true
 
             while IFS= read -r NAME; do
               [ -n "$NAME" ] || continue
               dump_file "$P/$NAME" "work/apks/${D}-${NAME}"
             done < <(
               awk '$NF ~ /\.apk$/ {print $NF}' \
-                "output/listings/DisplayCutout${D}.txt"
+                "output/listings/DisplayCutoutEmulation${D}.txt"
             )
           done
 
+          # Inspect NoCutout separately.
+          P="/system/product/overlay/DisplayCutoutNoCutout"
+
+          debugfs -R "ls -l $P" "$RAW" \
+            > output/listings/DisplayCutoutNoCutout.txt 2>&1 || true
+
+          while IFS= read -r NAME; do
+            [ -n "$NAME" ] || continue
+            dump_file "$P/$NAME" "work/apks/NoCutout-${NAME}"
+          done < <(
+            awk '$NF ~ /\.apk$/ {print $NF}' \
+              output/listings/DisplayCutoutNoCutout.txt
+          )
+
+          # Record the complete product overlay listing.
           debugfs -R "ls -l /system/product/overlay" "$RAW" \
             > output/listings/product-overlay.txt
 
-          for pair in \
-            "/system/etc/permissions:system" \
-            "/system/product/etc/permissions:product" \
-            "/system/system_ext/etc/permissions:system_ext"; do
+          # Extract overlay configuration and permission directories.
+          for SRC in \
+            /system/etc/overlay \
+            /system/product/etc/overlay \
+            /system/system_ext/etc/overlay \
+            /system/vendor/etc/overlay \
+            /system/etc/permissions \
+            /system/product/etc/permissions \
+            /system/system_ext/etc/permissions; do
 
-            SRC="${pair%%:*}"
-            DST="work/permissions/${pair##*:}"
-
+            DST="work/config${SRC}"
             mkdir -p "$DST"
+
             debugfs -R "rdump $SRC $DST" "$RAW" \
               > /dev/null 2>&1 || true
           done
 
-          find work/apks work/permissions -type f \
+          find work/apks work/config -type f \
             -printf '%p %s bytes\n' | sort \
             > output/extracted-files.txt
 
           cat output/extracted-files.txt
+      
 
       - name: Inspect APK manifests and resources
         shell: bash
