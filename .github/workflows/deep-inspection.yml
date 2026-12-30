@@ -62,7 +62,7 @@ jobs:
             echo
             echo "## Filesystem"
             df -h "$ROOT"
-            du -sh "$ROOT"
+            sudo du -sh "$ROOT" || true
             echo
             echo "## Top-level directories"
             find "$ROOT" -mindepth 1 -maxdepth 2 -type d | sort
