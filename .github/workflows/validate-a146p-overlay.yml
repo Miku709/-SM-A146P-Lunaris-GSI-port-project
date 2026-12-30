@@ -51,33 +51,53 @@ jobs:
           ls -lh "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
-      - name: Extract framework-res.apk
+
+      - name: Locate and extract framework-res.apk
         run: |
           set -euo pipefail
 
           RAW="$IMAGE"
-
-          if file "$IMAGE" | grep -qi sparse; then
-            simg2img "$IMAGE" work/system.raw.img
-            RAW="work/system.raw.img"
-          fi
-
           mkdir -p work/rootfs
-          debugfs -R "ls -l /" "$RAW" > work/root-list.txt 2>&1 || true
-          cat work/root-list.txt
+
+          echo "===== Root directories ====="
+          debugfs -R "ls -l /" "$RAW" 2>&1 | tee work/root-list.txt
+
+          echo "===== System directory ====="
+          debugfs -R "ls -l /system" "$RAW" 2>&1 | tee work/system-list.txt
+
+          echo "===== Framework directory candidates ====="
+          for D in \
+            /system/framework \
+            /system/system/framework \
+            /system/framework/framework-res.apk \
+            /system/system/framework/framework-res.apk
+          do
+            echo "--- $D"
+            debugfs -R "ls -l $D" "$RAW" 2>&1 || true
+          done
 
           FOUND=0
-          for P in /framework/framework-res.apk /system/framework/framework-res.apk; do
-            if debugfs -R "stat $P" "$RAW" >/dev/null 2>&1; then
+          for P in \
+            /system/framework/framework-res.apk \
+            /system/system/framework/framework-res.apk \
+            /system/system/system/framework/framework-res.apk
+          do
+            echo "Checking: $P"
+            if debugfs -R "stat $P" "$RAW" 2>&1 | grep -q "Inode:"; then
               debugfs -R "dump $P work/framework-res.apk" "$RAW"
               FOUND=1
               break
             fi
           done
 
-          test "$FOUND" -eq 1
-          test -s work/framework-res.apk
+          if [ "$FOUND" -ne 1 ] || [ ! -s work/framework-res.apk ]; then
+            echo "::error::framework-res.apk was not found. Directory listings are attached."
+            exit 1
+          fi
+
           file work/framework-res.apk
+          ls -lh work/framework-res.apk
+      
 
       - name: Inspect Android 16 target resources and overlay policy
         run: |
