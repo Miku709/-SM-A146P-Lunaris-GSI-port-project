@@ -1,0 +1,121 @@
+
+name: Lunaris GSI Deep Inspection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl jq xz-utils e2fsprogs file
+
+      - name: Download Lunaris GApps
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+
+          API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
+          ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
+
+          curl -fL "$API" -o work/release.json
+
+          URL=$(jq -r --arg name "$ASSET" \
+            '.assets[] | select(.name == $name) | .browser_download_url' \
+            work/release.json)
+
+          test -n "$URL" && test "$URL" != "null"
+
+          curl -fL --retry 5 --retry-all-errors \
+            "$URL" -o "work/$ASSET"
+
+          xz -t "work/$ASSET"
+          xz -dk "work/$ASSET"
+
+          echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
+
+      - name: Inspect filesystem
+        run: |
+          set -euo pipefail
+
+          mkdir -p work/mnt output/metadata
+          sudo e2fsck -fn "$IMAGE" > output/e2fsck.txt 2>&1 || true
+          sudo mount -o loop,ro,noload "$IMAGE" work/mnt
+
+          ROOT="work/mnt"
+
+          {
+            echo "# Lunaris 3.14 Deep Inspection"
+            echo
+            echo "Target: Samsung SM-A146P / MT6833"
+            echo "Variant: Official GApps ARM64 AB"
+            echo
+            echo "## Filesystem"
+            df -h "$ROOT"
+            du -sh "$ROOT"
+            echo
+            echo "## Top-level directories"
+            find "$ROOT" -mindepth 1 -maxdepth 2 -type d | sort
+            echo
+            echo "## Build properties"
+            find "$ROOT" -name build.prop -type f -print
+          } > output/REPORT.md
+
+          echo "## VINTF manifests and matrices" >> output/REPORT.md
+          find "$ROOT" -type f \
+            \( -iname '*manifest*.xml' -o \
+               -iname '*compatibility_matrix*.xml' \) \
+            | sort >> output/REPORT.md
+
+          echo "## Overlay packages" >> output/REPORT.md
+          find "$ROOT" -type f \
+            \( -path '*/overlay/*' -o -path '*/overlays/*' \) \
+            | sort | head -n 500 >> output/REPORT.md
+
+          echo "## SELinux policy files" >> output/REPORT.md
+          find "$ROOT" -type f \
+            \( -name '*.cil' -o -name '*.te' -o \
+               -name 'file_contexts' \) \
+            | sort | head -n 500 >> output/REPORT.md
+
+          echo "## Partition directories" >> output/REPORT.md
+          for d in system system_ext product vendor odm; do
+            if [ -d "$ROOT/$d" ]; then
+              echo "### /$d" >> output/REPORT.md
+              find "$ROOT/$d" -mindepth 1 -maxdepth 2 -type d \
+                | sort | head -n 200 >> output/REPORT.md
+            fi
+          done
+
+          # Preserve small text metadata for later analysis.
+          find "$ROOT" -type f \
+            \( -name build.prop -o -iname '*manifest*.xml' \
+               -o -iname '*compatibility_matrix*.xml' \
+               -o -name file_contexts \) \
+            -size -2M -print0 |
+          while IFS= read -r -d '' f; do
+            rel="${f#"$ROOT"/}"
+            mkdir -p "output/metadata/$(dirname "$rel")"
+            cp "$f" "output/metadata/$rel"
+          done
+
+          sudo umount work/mnt
+
+          cat output/REPORT.md
+
+      - name: Upload inspection results
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lunaris-A146P-Deep-Inspection
+          path: output/
+          retention-days: 14
