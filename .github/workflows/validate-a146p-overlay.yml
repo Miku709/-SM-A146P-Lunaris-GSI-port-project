@@ -31,7 +31,9 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+
       - name: Download and extract pinned Lunaris image
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p work output
@@ -39,17 +41,27 @@ jobs:
           API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
           ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
 
-          URL=$(curl -fsSL "$API" | jq -r --arg NAME "$ASSET" '.assets[] | select(.name == $NAME) | .browser_download_url')
-          test -n "$URL" && test "$URL" != "null"
+          ASSET_API_URL=$(curl -fsSL "$API" \
+            | jq -r --arg NAME "$ASSET" \
+              '.assets[] | select(.name == $NAME) | .url')
 
-          curl -fL --retry 5 --retry-all-errors "$URL" -o "work/$ASSET"
+          test -n "$ASSET_API_URL"
+          test "$ASSET_API_URL" != "null"
+
+          curl -fL --retry 5 --retry-all-errors \
+            -H "Accept: application/octet-stream" \
+            "$ASSET_API_URL" \
+            -o "work/$ASSET"
+
           xz -t "work/$ASSET"
           xz -dk "work/$ASSET"
 
           IMAGE="work/${ASSET%.xz}"
           file "$IMAGE"
           ls -lh "$IMAGE"
+
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      
 
 
       - name: Locate and extract framework-res.apk
