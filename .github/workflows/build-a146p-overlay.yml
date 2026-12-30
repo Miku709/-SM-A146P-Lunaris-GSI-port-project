@@ -15,10 +15,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Android build tools
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 35 build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y aapt
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Create overlay resources
         run: |
@@ -53,14 +55,36 @@ jobs:
           </resources>
           EOF
 
-      - name: Build overlay APK
+      - name: Compile overlay resources
         run: |
-          aapt package \
-            -f \
-            -M a146p-lunaris-overlay/AndroidManifest.xml \
-            -S a146p-lunaris-overlay/res \
-            -I "$ANDROID_HOME/platforms/android-35/android.jar" \
-            -F A146P-Lunaris-Device-Overlay.apk
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+          "$AAPT2" compile \
+            --dir a146p-lunaris-overlay/res \
+            -o overlay-resources.zip
+
+      - name: Link overlay APK
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+
+          "$AAPT2" link \
+            -o A146P-Lunaris-Device-Overlay.apk \
+            -I "$ANDROID_JAR" \
+            --manifest a146p-lunaris-overlay/AndroidManifest.xml \
+            -R overlay-resources.zip \
+            --auto-add-overlay \
+            --min-sdk-version 29 \
+            --target-sdk-version 35
+
+          test -s A146P-Lunaris-Device-Overlay.apk
+
+      - name: Validate APK
+        run: |
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+          "$AAPT" dump badging A146P-Lunaris-Device-Overlay.apk
+          "$AAPT" dump resources A146P-Lunaris-Device-Overlay.apk
 
       - name: Generate build report
         run: |
@@ -71,8 +95,9 @@ jobs:
             echo "- Cutout: verified stock A146P specification"
             echo "- Portrait status bar: 4.069977 mm"
             echo "- Indicator corner padding: 64 px"
-            echo "- Build: APK packaging only"
+            echo "- Build: Android SDK Build Tools 35.0.0"
             echo "- Runtime compatibility: not yet verified"
+            echo "- Flashing: not yet approved"
           } > A146P-OVERLAY-REPORT.md
 
       - name: Upload artifacts
