@@ -1,0 +1,107 @@
+
+name: Extract Lunaris Framework Resources
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl jq xz-utils apktool
+
+      - name: Download Lunaris GApps
+        run: |
+          set -euo pipefail
+
+          mkdir -p work output
+
+          API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
+          ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
+
+          curl -fL "$API" -o work/release.json
+
+          URL=$(jq -r --arg name "$ASSET" \
+            '.assets[] | select(.name == $name) | .browser_download_url' \
+            work/release.json)
+
+          test -n "$URL"
+          test "$URL" != "null"
+
+          curl -fL --retry 5 --retry-all-errors \
+            "$URL" -o "work/$ASSET"
+
+          xz -t "work/$ASSET"
+          xz -dk "work/$ASSET"
+
+          echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
+
+      - name: Extract framework resources
+        run: |
+          set -euo pipefail
+
+          mkdir -p work/mnt output/framework-res
+
+          sudo mount -o loop,ro,noload "$IMAGE" work/mnt
+          trap 'sudo umount work/mnt || true' EXIT
+
+          ROOT="work/mnt"
+
+          FRAMEWORK_APK=$(find "$ROOT" -type f \
+            -name framework-res.apk -print -quit)
+
+          if [ -z "$FRAMEWORK_APK" ]; then
+            echo "ERROR: framework-res.apk not found"
+            exit 1
+          fi
+
+          echo "Found: $FRAMEWORK_APK"
+
+          cp "$FRAMEWORK_APK" \
+            output/framework-res/framework-res.apk
+
+          apktool d -f -s "$FRAMEWORK_APK" \
+            -o output/framework-res/decoded
+
+          VALUES="output/framework-res/decoded/res/values"
+
+          if [ ! -d "$VALUES" ]; then
+            echo "ERROR: Decoded values directory not found"
+            exit 1
+          fi
+
+          mkdir -p output/framework-res/values
+
+          cp "$VALUES"/*.xml output/framework-res/values/ 2>/dev/null || true
+
+          {
+            echo "# Lunaris Framework Resource Report"
+            echo
+            echo "Source: Lunaris 3.14 Official GApps"
+            echo "Target: Samsung SM-A146P / MT6833"
+            echo
+            echo "## Relevant display resources"
+            grep -RniE \
+              'cutout|screenBrightness|autoBrightness|roundedCorner|status_bar|display.*(width|height)' \
+              "$VALUES" || true
+          } > output/FRAMEWORK-REPORT.md
+
+          cat output/FRAMEWORK-REPORT.md
+
+      - name: Upload extracted resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lunaris-A146P-Framework-Resources
+          path: output/
+          retention-days: 14
