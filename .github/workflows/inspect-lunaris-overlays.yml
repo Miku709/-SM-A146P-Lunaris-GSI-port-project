@@ -29,6 +29,7 @@ jobs:
       - name: Install build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+
       - name: Download Lunaris
         shell: bash
         run: |
@@ -38,18 +39,27 @@ jobs:
           API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
           ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
 
-          URL=$(curl -fsSL "$API" | jq -r --arg NAME "$ASSET" '.assets[] | select(.name == $NAME) | .url')
+          URL=$(curl -fsSL \
+            -H "User-Agent: A146P-Lunaris-Inspector" \
+            "$API" |
+            jq -r --arg NAME "$ASSET" \
+            '.assets[] | select(.name == $NAME) | .browser_download_url')
 
           test -n "$URL" && test "$URL" != "null"
 
-          curl -fL --retry 5 --retry-all-errors \
-            -H "Accept: application/octet-stream" \
+          echo "Downloading: $ASSET"
+          echo "URL: $URL"
+
+          curl -fL --retry 3 --retry-delay 5 \
+            -H "User-Agent: A146P-Lunaris-Inspector" \
             "$URL" -o "work/$ASSET"
 
+          test -s "work/$ASSET"
           xz -t "work/$ASSET"
           xz -dk "work/$ASSET"
 
           echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
+      
 
       - name: Extract target APKs and configuration
         shell: bash
