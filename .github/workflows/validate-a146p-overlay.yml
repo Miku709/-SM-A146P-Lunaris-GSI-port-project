@@ -1,1 +1,112 @@
 
+name: Validate SM-A146P Overlay Against Lunaris Android 16
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install inspection tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl jq xz-utils file e2fsprogs android-sdk-libsparse-utils
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install Android 35 build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download and extract pinned Lunaris image
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+
+          API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
+          ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
+
+          URL=$(curl -fsSL "$API" | jq -r --arg NAME "$ASSET" '.assets[] | select(.name == $NAME) | .browser_download_url')
+          test -n "$URL" && test "$URL" != "null"
+
+          curl -fL --retry 5 --retry-all-errors "$URL" -o "work/$ASSET"
+          xz -t "work/$ASSET"
+          xz -dk "work/$ASSET"
+
+          IMAGE="work/${ASSET%.xz}"
+          file "$IMAGE"
+          ls -lh "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Extract framework-res.apk
+        run: |
+          set -euo pipefail
+
+          RAW="$IMAGE"
+
+          if file "$IMAGE" | grep -qi sparse; then
+            simg2img "$IMAGE" work/system.raw.img
+            RAW="work/system.raw.img"
+          fi
+
+          mkdir -p work/rootfs
+          debugfs -R "ls -l /" "$RAW" > work/root-list.txt 2>&1 || true
+          cat work/root-list.txt
+
+          FOUND=0
+          for P in /framework/framework-res.apk /system/framework/framework-res.apk; do
+            if debugfs -R "stat $P" "$RAW" >/dev/null 2>&1; then
+              debugfs -R "dump $P work/framework-res.apk" "$RAW"
+              FOUND=1
+              break
+            fi
+          done
+
+          test "$FOUND" -eq 1
+          test -s work/framework-res.apk
+          file work/framework-res.apk
+
+      - name: Inspect Android 16 target resources and overlay policy
+        run: |
+          set -euo pipefail
+
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+          "$AAPT2" dump overlayable work/framework-res.apk > output/target-overlayable.txt
+          "$AAPT2" dump resources work/framework-res.apk > output/target-resources.txt
+
+          grep -n -A 12 -B 4 -E 'config_mainBuiltInDisplayCutout|status_bar_height_portrait|status_bar_indicator_corner_padding' output/target-resources.txt > output/relevant-target-resources.txt || true
+
+          grep -n -A 20 -B 5 -E 'config_mainBuiltInDisplayCutout|status_bar_height_portrait|status_bar_indicator_corner_padding' output/target-overlayable.txt > output/relevant-overlay-policy.txt || true
+
+          echo "===== Relevant target resources ====="
+          cat output/relevant-target-resources.txt
+
+          echo "===== Relevant overlay policy ====="
+          cat output/relevant-overlay-policy.txt
+
+      - name: Upload compatibility inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: A146P-Lunaris-Android16-Overlay-Compatibility
+          path: |
+            output/target-overlayable.txt
+            output/target-resources.txt
+            output/relevant-target-resources.txt
+            output/relevant-overlay-policy.txt
+            work/root-list.txt
+          if-no-files-found: error
+          retention-days: 14
