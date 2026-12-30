@@ -1,0 +1,107 @@
+
+name: SM-A146P Lunaris GSI Port
+
+on:
+  workflow_dispatch:
+    inputs:
+      lunaris_image_url:
+        description: "Direct URL to the boot-tested Lunaris GApps image"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            aria2 unzip zip xz-utils zstd \
+            lz4 python3 file jq
+
+      - name: Download pinned Lunaris GApps base
+        env:
+          IMAGE_URL: ${{ inputs.lunaris_image_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+
+          echo "Pinned upstream release: 2026-12-08"
+          echo "Downloading supplied GApps asset..."
+
+          aria2c \
+            --continue=true \
+            --max-connection-per-server=8 \
+            --split=8 \
+            --dir=work \
+            --out=lunaris-gapps-download \
+            "$IMAGE_URL"
+
+          echo "===== Downloaded file ====="
+          ls -lh work/
+          file work/lunaris-gapps-download
+
+      - name: Inspect image archive
+        run: |
+          set -euo pipefail
+          cd work
+
+          if file lunaris-gapps-download | grep -qi 'zip archive'; then
+            mkdir -p extracted
+            unzip -l lunaris-gapps-download
+            unzip -q lunaris-gapps-download -d extracted
+          elif file lunaris-gapps-download | grep -Eqi 'gzip|xz|zstd'; then
+            echo "Compressed image detected."
+            mkdir -p extracted
+            case "$(file -b lunaris-gapps-download)" in
+              *gzip*) gzip -dc lunaris-gapps-download > extracted/image ;;
+              *XZ*)   xz -dc lunaris-gapps-download > extracted/image ;;
+              *Zstandard*) zstd -dc lunaris-gapps-download > extracted/image ;;
+              *) echo "Unsupported compression"; exit 1 ;;
+            esac
+          else
+            cp lunaris-gapps-download extracted/image
+          fi
+
+          echo "===== Extracted files ====="
+          find extracted -maxdepth 3 -type f -printf '%p %s bytes\n'
+
+      - name: Generate initial compatibility report
+        run: |
+          set -euo pipefail
+          mkdir -p output
+
+          {
+            echo "# Lunaris GSI - SM-A146P preparation report"
+            echo
+            echo "- Upstream release: 2026-12-08"
+            echo "- Target: Samsung Galaxy A14 5G SM-A146P"
+            echo "- Variant: GApps"
+            echo "- Build stage: Base image inspection"
+            echo
+            echo "## Files"
+            find work/extracted -type f -printf '- %p (%s bytes)\n'
+            echo
+            echo "## File identification"
+            find work/extracted -type f -exec file {} \;
+          } > output/REPORT.md
+
+          cat output/REPORT.md
+
+      - name: Package inspection results
+        uses: actions/upload-artifact@v4
+        with:
+          name: lunaris-a146p-initial-inspection
+          path: |
+            output/
+            work/extracted/
+          retention-days: 7
