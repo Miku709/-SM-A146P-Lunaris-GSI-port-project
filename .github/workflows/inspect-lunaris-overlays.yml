@@ -185,6 +185,7 @@ jobs:
             'config_mainBuiltInDisplayCutout|status_bar_height|targetPackage|targetName|isStatic|priority' \
             output/apk-reports || true
 
+
       - name: Inspect OverlayConfig XML
         shell: bash
         run: |
@@ -192,21 +193,29 @@ jobs:
 
           mkdir -p output/config-reports
 
-          find work/permissions -type f \
+          find work/config -type f \
             \( -name '*.xml' -o -name '*.conf' \) \
             -print0 |
           while IFS= read -r -d '' F; do
-            OUT="output/config-reports/$(basename "$F").txt"
+            REL="${F#work/config/}"
+            OUT="output/config-reports/${REL//\//_}.txt"
 
             {
-              echo "===== $F ====="
+              echo "===== FILE: $F ====="
               cat "$F"
             } > "$OUT"
           done
 
+          echo "===== OVERLAY CONFIGURATION MATCHES ====="
+
           grep -Rni -E \
-            'OverlayConfig|overlay|framework-res|policy|partition' \
+            'OverlayConfig|overlay|framework-res|policy|partition|enabled|mutable' \
             output/config-reports || true
+
+          echo "===== EXTRACTED CONFIGURATION FILES ====="
+
+          find output/config-reports -type f -printf '%p\n' | sort
+      
 
       - name: Upload investigation
         uses: actions/upload-artifact@v4
