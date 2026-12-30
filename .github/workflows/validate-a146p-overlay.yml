@@ -99,6 +99,25 @@ jobs:
           ls -lh work/framework-res.apk
       
 
+      - name: Inspect framework overlay metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+          APK="work/framework-res.apk"
+
+          echo "=== OVERLAYABLE METADATA ==="
+          "$AAPT2" dump overlayable "$APK" || true
+
+          echo "=== CUTOUT RESOURCE ==="
+          "$AAPT2" dump resources "$APK" \
+            | grep -A 8 -B 4 "config_mainBuiltInDisplayCutout" || true
+
+          echo "=== STATUS BAR RESOURCE ==="
+          "$AAPT2" dump resources "$APK" \
+            | grep -A 8 -B 4 "status_bar_height_portrait" || true
+          
       - name: Inspect Android 16 target resources and overlay policy
         run: |
           set -euo pipefail
