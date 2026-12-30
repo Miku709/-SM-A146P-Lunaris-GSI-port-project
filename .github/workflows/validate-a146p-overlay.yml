@@ -99,6 +99,17 @@ jobs:
           ls -lh work/framework-res.apk
       
 
+      - name: Inspect GSI overlay directories
+        shell: bash
+        run: |
+          set -euxo pipefail
+
+          debugfs -R "ls -l /" work/lunaris.img
+          debugfs -R "ls -l /product" work/lunaris.img || true
+          debugfs -R "ls -l /system" work/lunaris.img || true
+          debugfs -R "ls -l /system/product" work/lunaris.img || true
+          debugfs -R "ls -l /product/overlay" work/lunaris.img || true
+          
       - name: Inspect framework overlay metadata
         shell: bash
         run: |
