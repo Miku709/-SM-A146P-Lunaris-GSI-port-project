@@ -1,0 +1,188 @@
+
+name: Inspect Lunaris Framework and Cutout Overlays
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl jq xz-utils e2fsprogs file
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
+      - name: Install build tools
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Download Lunaris
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work output
+
+          API="https://api.github.com/repos/Doze-off/Lunaris-AOSP_gsi/releases/tags/2026-12-08"
+          ASSET="Lunaris-3.14-GSI_treble_arm64-ab-GAPPS-Official-20261208.img.xz"
+
+          URL=$(curl -fsSL "$API" | jq -r --arg NAME "$ASSET" '.assets[] | select(.name == $NAME) | .url')
+
+          test -n "$URL" && test "$URL" != "null"
+
+          curl -fL --retry 5 --retry-all-errors \
+            -H "Accept: application/octet-stream" \
+            "$URL" -o "work/$ASSET"
+
+          xz -t "work/$ASSET"
+          xz -dk "work/$ASSET"
+
+          echo "IMAGE=work/${ASSET%.xz}" >> "$GITHUB_ENV"
+
+      - name: Extract target APKs and configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          RAW="$IMAGE"
+          mkdir -p work/apks work/permissions output/listings
+
+          dump_file() {
+            local src="$1"
+            local dst="$2"
+
+            if debugfs -R "stat $src" "$RAW" 2>&1 | grep -q "Inode:"; then
+              debugfs -R "dump $src $dst" "$RAW"
+              echo "EXTRACTED: $src"
+            else
+              echo "NOT FOUND: $src"
+            fi
+          }
+
+          dump_file "/system/framework/framework-res.apk" \
+            "work/apks/framework-res.apk"
+
+          dump_file "/system/product/overlay/framework-res__lunaris_gsi__auto_generated_rro_product.apk" \
+            "work/apks/framework-res-lunaris-rro.apk"
+
+          dump_file "/system/product/overlay/framework-res__device__auto_generated_characteristics_rro.apk" \
+            "work/apks/framework-res-device-rro.apk"
+
+          for D in Corner Double Hole Tall Waterfall NoCutout; do
+            P="/system/product/overlay/DisplayCutout${D}"
+
+            debugfs -R "ls -l $P" "$RAW" \
+              > "output/listings/DisplayCutout${D}.txt" 2>&1 || true
+
+            while IFS= read -r NAME; do
+              [ -n "$NAME" ] || continue
+              dump_file "$P/$NAME" "work/apks/${D}-${NAME}"
+            done < <(
+              awk '$NF ~ /\.apk$/ {print $NF}' \
+                "output/listings/DisplayCutout${D}.txt"
+            )
+          done
+
+          debugfs -R "ls -l /system/product/overlay" "$RAW" \
+            > output/listings/product-overlay.txt
+
+          for pair in \
+            "/system/etc/permissions:system" \
+            "/system/product/etc/permissions:product" \
+            "/system/system_ext/etc/permissions:system_ext"; do
+
+            SRC="${pair%%:*}"
+            DST="work/permissions/${pair##*:}"
+
+            mkdir -p "$DST"
+            debugfs -R "rdump $SRC $DST" "$RAW" \
+              > /dev/null 2>&1 || true
+          done
+
+          find work/apks work/permissions -type f \
+            -printf '%p %s bytes\n' | sort \
+            > output/extracted-files.txt
+
+          cat output/extracted-files.txt
+
+      - name: Inspect APK manifests and resources
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+
+          mkdir -p output/apk-reports
+
+          for APK in work/apks/*.apk; do
+            [ -f "$APK" ] || continue
+
+            BASE=$(basename "$APK" .apk)
+            REPORT="output/apk-reports/$BASE.txt"
+
+            {
+              echo "===== BADGING ====="
+              "$AAPT" dump badging "$APK" || true
+
+              echo "===== MANIFEST ====="
+              "$AAPT2" dump xmltree "$APK" \
+                --file AndroidManifest.xml || true
+
+              echo "===== OVERLAYABLE ====="
+              "$AAPT2" dump overlayable "$APK" || true
+
+              echo "===== RESOURCES ====="
+              "$AAPT2" dump resources "$APK" || true
+            } > "$REPORT"
+          done
+
+          grep -Rni -E \
+            'config_mainBuiltInDisplayCutout|status_bar_height|targetPackage|targetName|isStatic|priority' \
+            output/apk-reports || true
+
+      - name: Inspect OverlayConfig XML
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p output/config-reports
+
+          find work/permissions -type f \
+            \( -name '*.xml' -o -name '*.conf' \) \
+            -print0 |
+          while IFS= read -r -d '' F; do
+            OUT="output/config-reports/$(basename "$F").txt"
+
+            {
+              echo "===== $F ====="
+              cat "$F"
+            } > "$OUT"
+          done
+
+          grep -Rni -E \
+            'OverlayConfig|overlay|framework-res|policy|partition' \
+            output/config-reports || true
+
+      - name: Upload investigation
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lunaris-Framework-Cutout-Overlay-Investigation
+          path: |
+            output/**
+            work/apks/**
+            work/permissions/**
+          if-no-files-found: error
+          retention-days: 14
