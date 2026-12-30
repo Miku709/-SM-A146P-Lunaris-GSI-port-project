@@ -19,7 +19,17 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl jq xz-utils apktool
+          sudo apt-get install -y curl jq xz-utils default-jre
+           mkdir -p tools
+
+           curl -fL \
+          https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar \
+           -o tools/apktool.jar
+
+          echo "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423  tools/apktool.jar" \
+          | sha256sum -c -
+
+          java -jar tools/apktool.jar --version
 
       - name: Download Lunaris GApps
         run: |
@@ -77,8 +87,9 @@ jobs:
           sudo cp "$FRAMEWORK_APK" \
             output/framework-res/framework-res.apk
 
-          sudo apktool d -f -s \
-            output/framework-res/framework-res.apk \
+          sudo java -jar tools/apktool.jar d \
+            --force --no-debug-info \
+          output/framework-res/framework-res.apk \
             -o output/framework-res/decoded
 
           sudo chown -R "$(id -u):$(id -g)" output/framework-res
