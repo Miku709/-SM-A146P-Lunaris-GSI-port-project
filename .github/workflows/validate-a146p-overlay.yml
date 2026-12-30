@@ -160,6 +160,23 @@ jobs:
           echo "===== Relevant overlay policy ====="
           cat output/relevant-overlay-policy.txt
 
+      - name: Extract cutout overlay policy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FILE="output/target-overlayable.txt"
+
+          echo "===== CUTOUT RESOURCE MATCHES ====="
+          grep -n -B 25 -A 25 \
+            -E 'config_mainBuiltInDisplayCutout(RectApproximation)?' \
+            "$FILE" || true
+
+          echo "===== OVERLAYABLE GROUP HEADINGS ====="
+          grep -n -E 'Overlayable|overlayable|Policy|policy' \
+            "$FILE" | head -100 || true
+
+          
       - name: Upload compatibility inspection
         uses: actions/upload-artifact@v4
         with:
