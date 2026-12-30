@@ -1,0 +1,84 @@
+
+name: Build SM-A146P Lunaris Device Overlay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-overlay:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Android build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aapt
+
+      - name: Create overlay resources
+        run: |
+          mkdir -p a146p-lunaris-overlay/res/values
+
+          cat > a146p-lunaris-overlay/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="org.a146p.lunaris.overlay">
+
+              <application android:hasCode="false" />
+
+              <overlay
+                  android:targetPackage="android"
+                  android:isStatic="true"
+                  android:priority="10" />
+          </manifest>
+          EOF
+
+          cat > a146p-lunaris-overlay/res/values/strings.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="config_mainBuiltInDisplayCutout">M 0,0 H -25.6 V 22.75555555555556 H 25.6 V 0 H 0 Z @dp</string>
+          </resources>
+          EOF
+
+          cat > a146p-lunaris-overlay/res/values/dimens.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <dimen name="status_bar_height_portrait">4.069977mm</dimen>
+              <dimen name="status_bar_indicator_corner_padding">64.0px</dimen>
+          </resources>
+          EOF
+
+      - name: Build overlay APK
+        run: |
+          aapt package \
+            -f \
+            -M a146p-lunaris-overlay/AndroidManifest.xml \
+            -S a146p-lunaris-overlay/res \
+            -I "$ANDROID_HOME/platforms/android-35/android.jar" \
+            -F A146P-Lunaris-Device-Overlay.apk
+
+      - name: Generate build report
+        run: |
+          {
+            echo "# SM-A146P Lunaris Overlay"
+            echo
+            echo "- Target: android"
+            echo "- Cutout: verified stock A146P specification"
+            echo "- Portrait status bar: 4.069977 mm"
+            echo "- Indicator corner padding: 64 px"
+            echo "- Build: APK packaging only"
+            echo "- Runtime compatibility: not yet verified"
+          } > A146P-OVERLAY-REPORT.md
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: A146P-Lunaris-Device-Overlay
+          path: |
+            A146P-Lunaris-Device-Overlay.apk
+            A146P-OVERLAY-REPORT.md
