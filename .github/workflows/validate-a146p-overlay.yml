@@ -111,16 +111,47 @@ jobs:
           ls -lh work/framework-res.apk
       
 
-      - name: Inspect GSI overlay directories
+
+      - name: Inspect GSI filesystem and overlay directories
         shell: bash
         run: |
-          set -euxo pipefail
+          set -euo pipefail
+          RAW="$IMAGE"
+          mkdir -p output
 
-          debugfs -R "ls -l /" work/lunaris.img
-          debugfs -R "ls -l /product" work/lunaris.img || true
-          debugfs -R "ls -l /system" work/lunaris.img || true
-          debugfs -R "ls -l /system/product" work/lunaris.img || true
-          debugfs -R "ls -l /product/overlay" work/lunaris.img || true
+          inspect_path() {
+            local path="$1"
+            local name="$2"
+            {
+              echo "===== $path ====="
+              echo "--- stat"
+              debugfs -R "stat $path" "$RAW" 2>&1 || true
+              echo "--- listing"
+              debugfs -R "ls -l $path" "$RAW" 2>&1 || true
+            } > "output/${name}.txt"
+          }
+
+          inspect_path "/" "fs-root"
+          inspect_path "/product" "fs-product"
+          inspect_path "/system" "fs-system"
+          inspect_path "/system/product" "fs-system-product"
+          inspect_path "/system/product/overlay" "fs-system-product-overlay"
+          inspect_path "/product/overlay" "fs-product-overlay"
+          inspect_path "/system/product/etc/permissions" "fs-product-permissions"
+          inspect_path "/system/etc/permissions" "fs-system-permissions"
+          inspect_path "/system/system_ext" "fs-system-ext"
+          inspect_path "/system/system_ext/etc/permissions" "fs-system-ext-permissions"
+          inspect_path "/system/system_ext/overlay" "fs-system-ext-overlay"
+          inspect_path "/system/overlay" "fs-system-overlay"
+
+          file "$RAW" | tee output/fs-image-file.txt
+          ls -lh "$RAW" | tee output/fs-image-size.txt
+
+          for f in output/fs-*.txt; do
+            echo "===== $f ====="
+            cat "$f"
+          done
+      
           
       - name: Inspect framework overlay metadata
         shell: bash
@@ -182,10 +213,7 @@ jobs:
         with:
           name: A146P-Lunaris-Android16-Overlay-Compatibility
           path: |
-            output/target-overlayable.txt
-            output/target-resources.txt
-            output/relevant-target-resources.txt
-            output/relevant-overlay-policy.txt
-            work/root-list.txt
+            output/*.txt
+            work/*-list.txt
           if-no-files-found: error
           retention-days: 14
